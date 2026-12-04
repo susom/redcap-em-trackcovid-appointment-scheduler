@@ -33,7 +33,9 @@ const CV1_EVENT = 855;
 const PREFIX = 'trackcovid_shared_scheduler';
 const RECORD = 'E2E-CV1-001';
 // Jan/Feb slots are inside the 2027-02-28 hard stop; the 02-28 and March ones test the edge and the cut-off.
-const SLOTS = ['2027-01-12 10:00:00', '2027-01-26 10:00:00', '2027-02-16 10:00:00', '2027-02-25 10:00:00',
+// 2026-11-30 is a slot on/before an end date that has already passed (end-date-on 2026-12-01), for the
+// "closed but crafted POST" check.
+const SLOTS = ['2026-11-30 10:00:00', '2027-01-12 10:00:00', '2027-01-26 10:00:00', '2027-02-16 10:00:00', '2027-02-25 10:00:00',
     '2027-02-28 15:00:00', '2027-03-02 10:00:00', '2027-03-09 10:00:00'];
 const END_DATE = '2027-02-28';
 const WORKAROUND_WINDOW_DAYS = '90';

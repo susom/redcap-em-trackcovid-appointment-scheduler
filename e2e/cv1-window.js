@@ -19,6 +19,7 @@ const HOST_RULES = process.env.SCHED_HOST_RULES || 'MAP redcap.local 127.0.0.1';
 const PID = process.env.SCHED_PID || '233';
 const RECORD = process.env.SCHED_RECORD || 'E2E-CV1-001';
 const CV1_LABEL = 'Study Entry';
+const CV1_EVENT = process.env.SCHED_CV1_EVENT || '855';
 const label = process.argv[2] || 'run';
 const SHOTS = path.join(__dirname, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -41,9 +42,22 @@ async function run(browser, viewport, tag) {
   const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();
   const advertised = (rowText.match(/Schedule between ([\d-]+) and ([\d-]+)/) || []).slice(1);
   await page.screenshot({ path: path.join(SHOTS, `${label}-${tag}-visits.png`), fullPage: true });
+  // TAMPER=<slot id>: post a booking for that slot straight to book.php (bypasses the UI, like a crafted request).
+  // Sets the CV1 reservation event and participant itself, so it also works when the row has no Schedule button.
+  const tamperPost = () => page.evaluate(async ({ slotId, eventId, record }) => {
+    const rec = Object.assign({}, User.record, {
+      reservation_event_id: eventId, participant_id: record, redcap_csrf_token: jQuery('#redcap_csrf_token').val(),
+      record_id: slotId, event_id: User.slotsEventId, usertimezone: User.userTimezone,
+      calendarDate: '20270302', calendarStartTime: '1000', calendarEndTime: '1030',
+    });
+    const r = await fetch(User.submitURL, { method: 'POST', body: new URLSearchParams(rec), credentials: 'include' });
+    return { slot: slotId, httpStatus: r.status, response: (await r.text()).slice(0, 200) };
+  }, { slotId: process.env.TAMPER, eventId: CV1_EVENT, record: RECORD });
+
   if (await row.locator('.get-list').count() === 0) {          // booked, or booking closed
+    const tamper = process.env.TAMPER && tag === 'desktop' ? await tamperPost() : null;
     await ctx.close();
-    return { tag, schedulable: false, cv1Row: rowText, jsErrors: errors };
+    return { tag, schedulable: false, cv1Row: rowText, jsErrors: errors, ...(tamper ? { tamper } : {}) };
   }
 
   const [listResp] = await Promise.all([
@@ -62,18 +76,7 @@ async function run(browser, viewport, tag) {
   }).filter(Boolean).sort();
   const modalText = await page.locator('#generic-modal').innerText().catch(() => '');
 
-  // TAMPER=1: post a booking for a slot the list did not offer (bypasses the UI, like a crafted request)
-  let tamper = null;
-  if (process.env.TAMPER && tag === 'desktop') {
-    tamper = await page.evaluate(async (slotId) => {
-      const rec = Object.assign({}, User.record, {
-        record_id: slotId, event_id: User.slotsEventId, usertimezone: User.userTimezone,
-        calendarDate: '20270302', calendarStartTime: '1000', calendarEndTime: '1030',
-      });
-      const r = await fetch(User.submitURL, { method: 'POST', body: new URLSearchParams(rec), credentials: 'include' });
-      return { slot: slotId, httpStatus: r.status, response: (await r.text()).slice(0, 200) };
-    }, process.env.TAMPER);
-  }
+  const tamper = process.env.TAMPER && tag === 'desktop' ? await tamperPost() : null;
 
   // BOOK=1: book the first 2027 slot the way a participant does (click its "Book" button)
   let booking = null;

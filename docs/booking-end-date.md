@@ -16,6 +16,7 @@ It's a text field with `date_ymd` validation. The cut-off includes the whole day
 | Baseline or offset date known | start to start + `window-size` | the same window, cut at D if it runs past D |
 | Today is after D | n/a | the row shows "Booking for this visit closed on MM/DD/YYYY." instead of **Schedule** (Skip still shows for staff) |
 | `src/book.php` receives a slot after D | n/a | refused with "This visit can only be booked through MM/DD/YYYY." (HTTP 404 + JSON error, same as other booking errors) |
+| `src/book.php` receives any booking after D has passed | n/a | refused with "Booking for this visit closed on MM/DD/YYYY.", whatever the slot date, so the closed row can't be bypassed by a crafted POST (PR #3 review) |
 
 An unparseable value is ignored, which means no limit, and logged with `emError`.
 
@@ -79,6 +80,19 @@ which only affects follow-up instances that have an end date set; the CV1 path t
 | Booking 02/28 15:00 (the edge) | accepted |
 | Participant books 01/12 through the UI | saved; confirmation message shown |
 | End date in the past (2026-12-01) | "Booking for this visit closed on 12/01/2026." |
+
+Follow-up for the PR #3 review, rerun on the final code. The fixture adds a 2026-11-30 slot, and the end date is set
+to 2026-12-01, which has already passed:
+
+| Scenario | Before the fix | After |
+| --- | --- | --- |
+| Closed; crafted POST for the 11/30 slot (on/before D) | **saved** (200) | refused (404, "Booking for this visit closed on 12/01/2026."); nothing saved |
+| Closed; crafted POST for a 01/12/2027 slot | n/a | refused; nothing saved |
+
+The open-window scenarios were rerun on the same code: the 03/09 POST is refused, while the 02/28 edge booking and
+the 01/12 UI booking save. With the setting blank the window still ends 12/31.
+
+Not addressed here (existing behaviour): `book.php` doesn't reject slots in the past when no end date is set.
 
 No JS errors in any run. `window_test.php`: 18/18 checks pass (14 window cases, 4 end-date parsing checks).
 
