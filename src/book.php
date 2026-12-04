@@ -32,6 +32,12 @@ try {
         $userTimezone = filter_var($_POST['usertimezone'], FILTER_SANITIZE_STRING);
         $instance = $module->getSchedulerInstanceViaReservationId($reservationEventId);
 
+        // enforce the instance's hard stop on the server too; the slot list alone can be bypassed.
+        $endDate = $module->getInstanceBookingEndDate($instance);
+        if ($endDate !== null && (empty($slot['start']) || strtotime($slot['start']) > $endDate)) {
+            throw new \Exception('This visit can only be booked through ' . date('m/d/Y', $endDate) . '. Please pick an earlier date.');
+        }
+
         if ($userTimezone != $module->getPST()) {
             $slot = $module->modifySlotBasedOnUserTimezone($slot, $userTimezone);
         }
