@@ -222,6 +222,13 @@
           "type": "text"
         },
         {
+          "key": "booking-end-date",
+          "name": "<b>(OPTIONAL)</b> Latest bookable date for this visit (YYYY-MM-DD). Participants can't see or book slots after this date. Visits with no baseline or offset date can be booked up to this date instead of December 31 of the current year. Leave blank for no limit.<br/>",
+          "required": false,
+          "type": "text",
+          "validation": "date_ymd"
+        },
+        {
           "key": "hours-lock",
           "name": "<b>Number of hours before time slots are locked for participants.</b><br/>",
           "required": false,

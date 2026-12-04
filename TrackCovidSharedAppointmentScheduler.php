@@ -1217,9 +1217,36 @@ class TrackCovidSharedAppointmentScheduler extends \ExternalModules\AbstractExte
         return TrackCovidSharedAppointmentScheduler::$timezones[$offset + (date('I') ? 60 : 0)];
     }
 
-    private function getStartEndWindow($baseline, $offset, $canceledBaseline, $instance)
+    /**
+     * Latest bookable moment for a scheduler instance (end of the day set in "booking-end-date"), or null when the
+     * instance has no limit. An unparseable value is ignored (no limit) and logged.
+     * @param array|null $instance
+     * @return int|null unix timestamp
+     */
+    public function getInstanceBookingEndDate($instance)
     {
+        $value = trim((string)($instance['booking-end-date'] ?? ''));
+        if ($value === '') {
+            return null;
+        }
+        $date = \DateTime::createFromFormat('!Y-m-d', $value);
+        if (!$date || $date->format('Y-m-d') !== $value) {
+            $this->emError('Ignoring invalid booking-end-date "' . $value . '" (expected YYYY-MM-DD)');
+            return null;
+        }
+        return strtotime($value . ' 23:59:59');
+    }
+
+    /**
+     * Booking window for a visit.
+     * @param int|null $now unix time to compute from (defaults to now; tests pass a fixed time)
+     * @return array [start, end] as date strings
+     */
+    public function getStartEndWindow($baseline, $offset, $canceledBaseline, $instance, $now = null)
+    {
+        $now = $now ?? time();
         $windowSize = $instance['window-size'] ?: 20;
+        $add = 0;
 
         if ($offset) {
             $add = $offset * 60 * 60 * 24;
@@ -1242,8 +1269,8 @@ class TrackCovidSharedAppointmentScheduler extends \ExternalModules\AbstractExte
 
 
             // is start in the past then make start within next 12 horus to give CRC time to prepare.
-            if (strtotime($start) < time() + 43200) {
-                $start = date('Y-m-d H:i:s', time() + $add);
+            if (strtotime($start) < $now + 43200) {
+                $start = date('Y-m-d H:i:s', $now + $add);
             }
 
             $end = date('Y-m-d H:i:s', strtotime($start) + $windowSize * 24 * 60 * 60);
@@ -1256,15 +1283,21 @@ class TrackCovidSharedAppointmentScheduler extends \ExternalModules\AbstractExte
         } else {
 
             # allow participant to book up 12 pm after two days.
-            $start = date('Y-m-d  H:i:s', time() + $add);
+            $start = date('Y-m-d H:i:s', $now + $add);
 
-            #open till end of year days restriction.
-            $end = date('Y-m-d', strtotime('12/31'));
-            // if start date is after end then make sure end date is at the end of start year.
-            if ($start > $end) {
-                $nextyear = mktime(0, 0, 0, date("m"), date("d"), date("Y") + 1);
-                $end = date('Y-m-d', strtotime($nextyear) + strtotime($start));
-            }
+            # open till the end of the current year (Dec 31 included). When start lands past it (offset visits such
+            # as 6/12/18/24 months before a baseline exists, or a 2-7 day lead on Dec 30-31) the window stays empty.
+            # That is what the old string-compare/strtotime(int) block always produced, and it keeps follow-up
+            # visits closed until the baseline is booked. A booking-end-date (below) replaces this cap.
+            $end = date('Y-12-31 23:59:59', $now);
+        }
+
+        // optional hard stop for this instance. For the baseline visit (offset 0) with no baseline yet it replaces
+        // the end-of-year cap; every other window is only cut off at that date, so an end date on a follow-up
+        // instance never opens that visit before its baseline exists.
+        $endDate = $this->getInstanceBookingEndDate($instance);
+        if ($endDate !== null && ((!$baseline && !$offset) || strtotime($end) > $endDate)) {
+            $end = date('Y-m-d H:i:s', $endDate);
         }
         return array($start, $end);
     }
@@ -1272,6 +1305,12 @@ class TrackCovidSharedAppointmentScheduler extends \ExternalModules\AbstractExte
     public function getScheduleActionButton($month, $year, $url, $user, $eventId, $offset = 0, $canceledBaseline = false)
     {
         $instance = $this->getSchedulerInstanceViaReservationId($eventId);
+
+        // past this instance's latest bookable date nothing can be offered, so say so instead of an empty list.
+        $endDate = $this->getInstanceBookingEndDate($instance);
+        if ($endDate !== null && $endDate < time()) {
+            return '<small>Booking for this visit closed on ' . date('m/d/Y', $endDate) . '.</small>';
+        }
 
         if ($this->isBaseLine() || $this->getBaseLineDate() || $this->getOffsetDate()) {
 
